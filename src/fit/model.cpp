@@ -55,6 +55,13 @@ const InitialParameters& default_rapidity_ip()
     return ip;
 }
 
+template <std::size_t N> int seed_bin(double center, const std::array<double, N>& edges)
+{
+    // Use the nearest end interval for centers outside the tabulated range.
+    const auto first = edges.begin() + 1;
+    return static_cast<int>(std::upper_bound(first, edges.end() - 1, center) - first);
+}
+
 TF3* make_cf_3d_fit(const Config& cfg, int ch, int centr, int b, bool use_defaults)
 {
     const double fit_limit = cfg.fit.q_max;
@@ -66,13 +73,18 @@ TF3* make_cf_3d_fit(const Config& cfg, int ch, int centr, int b, bool use_defaul
     const InitialParameters& ip = use_defaults ? (is_kt ? default_kt_ip() : default_rapidity_ip())
                                                : (is_kt ? kt_ip() : rapidity_ip());
 
-    const double r_out = ip.get(ch, "out", centr, b);
-    const double r_side = ip.get(ch, "side", centr, b);
-    const double r_long = ip.get(ch, "long", centr, b);
+    int index = b;
+    if (!cfg.binning.values.empty()) {
+        const double center = bin_center(cfg.binning, b);
+        index = is_kt ? seed_bin(center, kt::kValues) : seed_bin(center, rapidity::kValues);
+    }
+    const double r_out = ip.get(ch, "out", centr, index);
+    const double r_side = ip.get(ch, "side", centr, index);
+    const double r_long = ip.get(ch, "long", centr, index);
     const double r_out_side = 0;
     const double r_out_long = 0;
     const double r_side_long = 0;
-    const double lambda = ip.get(ch, "lambda", centr, b);
+    const double lambda = ip.get(ch, "lambda", centr, index);
 
     fit3d->SetParameters(r_out * r_out, r_side * r_side, r_long * r_long, r_out_side, r_out_long,
                          r_side_long, lambda);

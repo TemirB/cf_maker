@@ -21,6 +21,22 @@ namespace
         }                                                                                          \
     } while (0)
 
+void check_custom_seed_bins()
+{
+    Config cfg;
+    cfg.input.type = "kt";
+    for (bool defaults : {false, true}) {
+        cfg.fit.use_default_ip = defaults;
+        cfg.binning.values.clear();
+        const std::unique_ptr<TF3> last(create_cf_3d_fit(cfg, 0, 0, 3));
+        cfg.binning.values = {0.15, 0.25, 0.35, 0.45, 0.55, 0.65};
+        const std::unique_ptr<TF3> fifth(create_cf_3d_fit(cfg, 0, 0, 4));
+        for (int p = 0; p < last->GetNpar(); ++p) {
+            CHECK(fifth->GetParameter(p) == last->GetParameter(p));
+        }
+    }
+}
+
 void check_manual_statistics()
 {
     // Five points fitted by their mean 1.2, with errors 0.1:
@@ -152,6 +168,7 @@ void check_root_manual_comparison()
 int main()
 {
     ROOT::Math::MinimizerOptions::SetDefaultMinimizer("Minuit2");
+    check_custom_seed_bins();
     check_manual_statistics();
     check_integral_statistics();
     check_root_manual_comparison();
