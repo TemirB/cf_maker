@@ -1,8 +1,19 @@
-results
-input
-build
-/build-sanitize/
-.vscode
-.cache
+# Local data and analysis outputs
+/input/
+/results/
+/statistics_diff_*/
+
+# Builds and developer caches (at any depth)
+build/
+build-*/
+.cache/
+.vscode/
 compile_commands.json
 __pycache__/
+*.py[cod]
+.DS_Store
+*.textClipping
+
+# Generated binaries and document outputs
+/tools/bin/
+/presentation.pdf
