@@ -18,6 +18,7 @@
 
 #include "analysis/dependency.h"
 #include "analysis/graphs.h"
+#include "draw/draw.h"
 #include "io/input.h"
 
 namespace
@@ -47,7 +48,7 @@ Config make_config()
     successful.status = 0;
     successful.cov_status = 3;
     successful.attempts = 1;
-    // These values deliberately fall outside the old is_valid() heuristic.
+    // These values deliberately fall outside the removed radius/lambda heuristic.
     successful.r = {12.0, 0.5, 6.0, 0.0, 0.0, 0.0};
     successful.e_r.fill(0.1);
     successful.lambda = 1.0;
@@ -119,12 +120,89 @@ void check_empty_canvas(TMemFile& file, const char* name)
     }
     require(message_found, "Empty graph has no unavailable-fit annotation");
 }
+
+void check_axis_ranges()
+{
+    TMemFile output("axis_ranges.root", "RECREATE");
+    TMultiGraph radii;
+    auto* first = new TGraphErrors();
+    first->SetPoint(0, 0.2, 12.);
+    first->SetPointError(0, 0., 0.3);
+    auto* second = new TGraphErrors();
+    second->SetPoint(0, 0.5, 16.);
+    second->SetPointError(0, 0., 2.);
+    radii.Add(first, "LP");
+    radii.Add(second, "LP");
+    write_mg_with_legend(&output, &radii, "radii_auto", "k_{T} (GeV/c)", "R (fm)", {},
+                         draw::GraphKind::Radii, 0.15, 0.6);
+    auto& saved = read_multigraph(output, "radii_auto");
+    require(saved.GetHistogram()->GetMinimum() < 11.7 && saved.GetHistogram()->GetMaximum() > 18.,
+            "Radius range did not include every centrality and its error bars");
+    require(std::abs(saved.GetXaxis()->GetXmin() - 0.15) < 1e-6 &&
+                std::abs(saved.GetXaxis()->GetXmax() - 0.6) < 1e-6,
+            "Graph X range does not cover the configured bins");
+    require(first->GetPointY(0) == 12. && second->GetPointY(0) == 16.,
+            "Axis formatting changed physical graph values");
+
+    TMultiGraph lambda;
+    auto* amplitudes = new TGraphErrors();
+    amplitudes->SetPoint(0, 0.2, 0.65);
+    amplitudes->SetPointError(0, 0., 0.01);
+    amplitudes->SetPoint(1, 0.5, 0.67);
+    amplitudes->SetPointError(1, 0., 0.01);
+    lambda.Add(amplitudes, "LP");
+    write_mg_with_legend(&output, &lambda, "lambda_auto", "k_{T} (GeV/c)", "#lambda", {},
+                         draw::GraphKind::Lambda, 0.15, 0.6);
+    auto& saved_lambda = read_multigraph(output, "lambda_auto");
+    require(saved_lambda.GetHistogram()->GetMinimum() < 0.64 &&
+                saved_lambda.GetHistogram()->GetMaximum() > 0.68,
+            "Lambda below the former hardcoded 0.7 boundary was clipped");
+
+    TMultiGraph chi2;
+    auto* values = new TGraphErrors();
+    values->SetPoint(0, 0.2, 1.);
+    values->SetPoint(1, 0.5, 100.);
+    chi2.Add(values, "LP");
+    write_mg_with_legend(&output, &chi2, "chi2_auto", "k_{T} (GeV/c)", "#chi^{2}/ndf", {},
+                         draw::GraphKind::chi2_ndf, 0.15, 0.6);
+    auto* log_canvas = dynamic_cast<TCanvas*>(output.Get("chi2_auto"));
+    auto& saved_chi2 = read_multigraph(output, "chi2_auto");
+    require(log_canvas && log_canvas->GetLogy() && saved_chi2.GetHistogram()->GetMinimum() > 0. &&
+                saved_chi2.GetHistogram()->GetMinimum() < 1. &&
+                saved_chi2.GetHistogram()->GetMaximum() > 100.,
+            "Positive chi-square data produced an invalid or clipped logarithmic range");
+
+    values->Set(1);
+    write_mg_with_legend(&output, &chi2, "chi2_single", "k_{T} (GeV/c)", "#chi^{2}/ndf", {},
+                         draw::GraphKind::chi2_ndf, 0.15, 0.6);
+    auto& single = read_multigraph(output, "chi2_single");
+    require(
+        single.GetHistogram()->GetMinimum() > 0. && single.GetHistogram()->GetMinimum() < 1. &&
+            single.GetHistogram()->GetMaximum() > 1. && single.GetXaxis()->GetXmin() >= 0.,
+        "A singleton chi-square value produced zero/negative bounds or a fictitious negative kT");
+
+    values->SetPoint(0, 0.2, 0.);
+    write_mg_with_legend(&output, &chi2, "chi2_zero", "k_{T} (GeV/c)", "#chi^{2}/ndf", {},
+                         draw::GraphKind::chi2_ndf, 0.15, 0.6);
+    auto* zero_canvas = dynamic_cast<TCanvas*>(output.Get("chi2_zero"));
+    require(zero_canvas && !zero_canvas->GetLogy(),
+            "A valid zero chi-square was hidden on an impossible logarithmic axis");
+
+    values->SetPoint(0, 0.2, 0.99);
+    values->SetPoint(1, 0.5, 1.01);
+    write_mg_with_legend(&output, &chi2, "chi2_near_unity", "k_{T} (GeV/c)", "#chi^{2}/ndf", {},
+                         draw::GraphKind::chi2_ndf, 0.15, 0.6);
+    auto* near_unity = dynamic_cast<TCanvas*>(output.Get("chi2_near_unity"));
+    require(near_unity && !near_unity->GetLogy(),
+            "A narrow chi-square range became unreadable around a single logarithmic tick");
+}
 } // namespace
 
 int main()
 {
     gROOT->SetBatch(true);
     TH1::AddDirectory(false);
+    check_axis_ranges();
     Config cfg = make_config();
     for (int bin = 0; bin < cfg.binning.count; ++bin) {
         require(is_usable_fit(cfg.fit_results[0][0][bin]) == (bin == 1 || bin == 6),

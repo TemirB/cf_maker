@@ -34,33 +34,6 @@ std::optional<double> FitResult::chi2_root_over_manual() const
     return std::isfinite(ratio) ? std::optional<double>(ratio) : std::nullopt;
 }
 
-bool FitResult::is_valid() const
-{
-    const bool basicValid = ok && is_finite() && lambda > 0. && lambda < 1.;
-    bool rValid = true;
-    for (int i = 0; i < 3; i++) {
-        if (r[i] > 9 || r[i] < 1.) {
-            rValid = false;
-            break;
-        }
-    }
-    return basicValid && rValid;
-}
-
-bool is_bad_fit(const FitResult& r)
-{
-    if (!r.ok) {
-        return true;
-    }
-    if (!r.is_finite()) {
-        return true;
-    }
-    if (!r.is_valid()) {
-        return true;
-    }
-    return false;
-}
-
 bool is_usable_fit(const FitResult& result)
 {
     return result.ok && result.is_finite() && !result.at_limit && result.ndf > 0;

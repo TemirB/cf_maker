@@ -291,14 +291,26 @@ void check_data_only_projections(Config cfg, TMemFile& input)
             check_unavailable_fit(*canvas, reasons[state]);
         }
         auto* diagnostic = dynamic_cast<TCanvas*>(output.Get(("diagnostic_" + name).c_str()));
+        auto* diagnostic_ratio =
+            dynamic_cast<TCanvas*>(output.Get(("diagnostic_ratio_" + name).c_str()));
         const bool finite_attempt =
             unavailable[state].attempts > 0 && unavailable[state].is_finite();
-        if (static_cast<bool>(diagnostic) != finite_attempt) {
+        if (static_cast<bool>(diagnostic) != finite_attempt ||
+            static_cast<bool>(diagnostic_ratio) != finite_attempt) {
             throw std::runtime_error(
                 "Diagnostic overlay is missing or fabricates an absent/nonfinite fit");
         }
         if (diagnostic) {
             for (int pad = 1; pad <= 3; ++pad) {
+                for (auto* canvas : {diagnostic, diagnostic_ratio}) {
+                    for (auto* object : *canvas->GetPad(pad)->GetListOfPrimitives()) {
+                        if (dynamic_cast<TPaveText*>(object) &&
+                            std::string(object->GetName()) != "title") {
+                            throw std::runtime_error(
+                                "Rejected fit plot has an annotation box obscuring its data");
+                        }
+                    }
+                }
                 bool dashed_model = false;
                 for (auto* object : *diagnostic->GetPad(pad)->GetListOfPrimitives()) {
                     auto* histogram = dynamic_cast<TH1*>(object);

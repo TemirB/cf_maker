@@ -65,7 +65,10 @@ enum class GraphKind : char
 };
 } // namespace draw
 
-void set_range_with_errors(TMultiGraph* mg, double padFrac = 0.10);
+// Bounds include every finite point and its errors. Returns true when a
+// logarithmic y scale is useful (positive bounds spanning at least one decade).
+// Nearby values and zero/negative bounds use a readable linear scale.
+bool set_range_with_errors(TMultiGraph* mg, double pad_fraction = 0.10, bool logarithmic = false);
 
 // Draws a message when a multigraph has no points; returns whether axes exist.
 bool draw_mg_or_report(TMultiGraph* mg, const char* option = "APL",
@@ -74,7 +77,7 @@ bool draw_mg_or_report(TMultiGraph* mg, const char* option = "APL",
 void write_mg_with_legend(TFile* file, TMultiGraph* mg, const char* canvasName, const char* xTitle,
                           const char* yTitle,
                           const std::vector<std::pair<TObject*, std::string>>& legendEntries,
-                          draw::GraphKind kind);
+                          draw::GraphKind kind, double x_min, double x_max);
 
 void write_hist(TFile* file, TH1D* hist, const char* canvasName, const char* xTitle,
                 const char* yTitle);

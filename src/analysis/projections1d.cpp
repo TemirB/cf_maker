@@ -56,7 +56,7 @@ std::unique_ptr<TPaveText> get_fit_stats(const FitResult& r, Float_t textSize, d
     stats->AddText(Form("R_{out}  = %.3f #pm %.3f fm", r.r[0], r.e_r[0]));
     stats->AddText(Form("R_{side} = %.3f #pm %.3f fm", r.r[1], r.e_r[1]));
     stats->AddText(Form("R_{long} = %.3f #pm %.3f fm", r.r[2], r.e_r[2]));
-    stats->AddText(Form("R_{out-long} = %.3f #pm %.3f fm", r.r[4], r.e_r[4]));
+    stats->AddText(Form("R_{ol}^{2} = %.3f #pm %.3f fm^{2}", r.r[4], r.e_r[4]));
     stats->AddText(Form("#lambda  = %.3f #pm %.3f", r.lambda, r.e_lambda));
 
     return stats;
@@ -165,6 +165,7 @@ void save_canvas_to_file(TFile* out, TH1D* cf, TH1D* fit, TPaveText* stats, draw
 {
     std::string name = cf_name + "_" + axis_name(axis);
     auto c = std::make_unique<TCanvas>(name.data(), name.data(), 800, 600);
+    fix_margin(c.get(), 0);
     style_1d_cf(cf, name, axis_name(axis).data(), style);
     if (fit) {
         style_fit(fit, style);
@@ -195,7 +196,7 @@ void draw_cf_and_fit(TCanvas* c, TH1D* cf, TH1D* fit, TPaveText* stats, int lcms
         fit->Draw("L SAME");
     }
 
-    if (lcms == 2) {
+    if (lcms == 2 && stats) {
         stats->Draw();
     }
 }
@@ -226,7 +227,7 @@ void draw_cf_over_fit(TCanvas* c, TH1D* cf, TH1D* fit, TPaveText* stats, std::st
 
     c->cd(lcms + 1);
     fit_over_cf->Draw("P");
-    if (lcms == 2) {
+    if (lcms == 2 && stats) {
         stats->Draw();
     }
 
@@ -253,8 +254,8 @@ void make_lcms_1d_projections(Config& cfg, TFile* in, TFile* out)
                   " charges x " + std::to_string(cfg.selection.centralities.size()) +
                   " centralities x " + std::to_string(bin.count) + " bins");
 
-    for (const int ch_idx : cfg.selection.charges)
-        for (const int cent_idx : cfg.selection.centralities)
+    for (const int ch_idx : cfg.selection.charges) {
+        for (const int cent_idx : cfg.selection.centralities) {
             for (int b = 0; b < bin.count; b++) {
                 const FitResult r = fitRes[ch_idx][cent_idx][b];
                 auto [den_raw, num_raw] = get_hists(in, ch_idx, cent_idx, b);
@@ -282,35 +283,19 @@ void make_lcms_1d_projections(Config& cfg, TFile* in, TFile* out)
                 // canvas preserves the last finite attempt for the diagnostic report.
                 const bool diagnostic = !is_usable_fit(r) && r.attempts > 0 && r.is_finite();
                 std::unique_ptr<TCanvas> diagnostic_canvas;
-                std::unique_ptr<TPaveText> diagnostic_stats;
                 if (diagnostic) {
                     diagnostic_canvas =
                         std::make_unique<TCanvas>(("diagnostic_" + cf_name).c_str(),
                                                   "UNUSABLE FIT: last finite attempt", 2400, 800);
                     diagnostic_canvas->Divide(3, 1);
                     fix_margin(diagnostic_canvas.get(), 3);
-                    diagnostic_stats = std::make_unique<TPaveText>(0.48, 0.62, 0.90, 0.88, "NDC");
-                    diagnostic_stats->SetFillColor(kWhite);
-                    diagnostic_stats->SetTextSize(0.032f);
-                    diagnostic_stats->SetTextColor(kRed + 1);
-                    diagnostic_stats->AddText("UNUSABLE FIT: last attempt");
-                    diagnostic_stats->AddText("Dashed model: diagnostics only");
-                    if (r.ndf > 0) {
-                        diagnostic_stats->AddText(Form("#chi^{2}/ndf = %.4g", r.chi2_ndf()));
-                    } else {
-                        diagnostic_stats->AddText("Nonpositive ndf");
-                    }
-                    diagnostic_stats->AddText(
-                        Form("status=%d, covariance=%d", r.status, r.cov_status));
-                    if (r.at_limit) {
-                        diagnostic_stats->AddText("Parameter at limit");
-                    }
                 }
                 if (is_usable_fit(r)) {
                     c_fit_over_cf = std::make_unique<TCanvas>(name_fit_over_cf.data(),
                                                               name_fit_over_cf.data(), 2400, 800);
                     c_fit_over_cf->SetTitle(name_fit_over_cf.data());
                     c_fit_over_cf->Divide(3, 1);
+                    fix_margin(c_fit_over_cf.get(), 3);
                 }
                 std::unique_ptr<TCanvas> diagnostic_ratio;
                 if (diagnostic) {
@@ -318,6 +303,7 @@ void make_lcms_1d_projections(Config& cfg, TFile* in, TFile* out)
                         std::make_unique<TCanvas>(("diagnostic_ratio_" + cf_name).c_str(),
                                                   "UNUSABLE FIT / CF: diagnostic only", 2400, 800);
                     diagnostic_ratio->Divide(3, 1);
+                    fix_margin(diagnostic_ratio.get(), 3);
                 }
 
                 std::vector<std::unique_ptr<TH1D>> keep_alive;
@@ -329,13 +315,13 @@ void make_lcms_1d_projections(Config& cfg, TFile* in, TFile* out)
                                                cfg.projections.slice_1d, statistics);
 
                     if (fit) {
-                        draw_cf_over_fit(c_fit_over_cf.get(), cf.get(), fit.get(), stats.get(),
+                        draw_cf_over_fit(c_fit_over_cf.get(), cf.get(), fit.get(), nullptr,
                                          name_fit_over_cf, lcms, style, cfg.projections,
                                          keep_alive);
                     }
                     save_canvas_to_file(out, cf.get(), fit.get(), stats.get(), style, cf_name, axis,
                                         cfg.projections);
-                    draw_cf_and_fit(canvas.get(), cf.get(), fit.get(), stats.get(), lcms);
+                    draw_cf_and_fit(canvas.get(), cf.get(), fit.get(), nullptr, lcms);
                     if (diagnostic) {
                         auto model = build_lcms_fit_from_3d_weighted(
                             *den, r, axis, cfg.projections.slice_1d, cf_name);
@@ -344,11 +330,11 @@ void make_lcms_1d_projections(Config& cfg, TFile* in, TFile* out)
                         model->SetLineColor(kBlue + 1);
                         model->GetXaxis()->SetRangeUser(-cfg.projections.axis_range_1d,
                                                         cfg.projections.axis_range_1d);
-                        draw_cf_and_fit(diagnostic_canvas.get(), cf.get(), model.get(),
-                                        diagnostic_stats.get(), lcms);
-                        draw_cf_over_fit(diagnostic_ratio.get(), cf.get(), model.get(),
-                                         diagnostic_stats.get(), "Diagnostic fit/CF", lcms, style,
-                                         cfg.projections, keep_alive);
+                        draw_cf_and_fit(diagnostic_canvas.get(), cf.get(), model.get(), nullptr,
+                                        lcms);
+                        draw_cf_over_fit(diagnostic_ratio.get(), cf.get(), model.get(), nullptr,
+                                         "Diagnostic fit/CF", lcms, style, cfg.projections,
+                                         keep_alive);
                         keep_alive.push_back(std::move(model));
                     }
 
@@ -378,11 +364,15 @@ void make_lcms_1d_projections(Config& cfg, TFile* in, TFile* out)
                         const auto tag = std::string(charge::kNames[ch_idx]) + "_" +
                                          centrality::kNames[cent_idx] + "_" + bin.file_names[b] +
                                          "." + format;
-                        save_canvas_quiet(diagnostic_canvas.get(),
-                                          (diagnostic_dir + "/cfs_" + tag).c_str());
-                        save_canvas_quiet(diagnostic_ratio.get(),
-                                          (diagnostic_dir + "/fit_over_cf_" + tag).c_str());
+                        std::string cf_image = diagnostic_dir + "/cfs_";
+                        cf_image += tag;
+                        save_canvas_quiet(diagnostic_canvas.get(), cf_image.c_str());
+                        std::string ratio_image = diagnostic_dir + "/fit_over_cf_";
+                        ratio_image += tag;
+                        save_canvas_quiet(diagnostic_ratio.get(), ratio_image.c_str());
                     }
                 }
             }
+        }
+    }
 }

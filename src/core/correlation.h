@@ -7,7 +7,7 @@ class TH1;
 // S = sum(w), and the numerator's Sumw2 = sum(w*w) for those same pairs.
 // FixedReference is an explicit alternative for synthetic data with an exact
 // denominator and an independently fluctuating numerator.
-enum class CorrelationStatistics
+enum class CorrelationStatistics : unsigned char
 {
     PairWeights,
     FixedReference
@@ -15,7 +15,7 @@ enum class CorrelationStatistics
 
 // Copying TH3F into TH3D preserves values, but cannot restore the precision
 // of their accumulation. Keep that provenance through subsequent projections.
-enum class MomentStorage
+enum class MomentStorage : unsigned char
 {
     Double,
     Float

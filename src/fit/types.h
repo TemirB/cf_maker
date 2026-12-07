@@ -37,14 +37,11 @@ struct FitResult
     [[nodiscard]] double chi2_ndf() const;
     // Zero manual chi-square, including 0/0, has no defined ratio.
     [[nodiscard]] std::optional<double> chi2_root_over_manual() const;
-    [[nodiscard]] bool is_valid() const;
     [[nodiscard]] double correlation(int i, int j) const
     {
         return corr[static_cast<std::size_t>(i) * 7 + static_cast<std::size_t>(j)];
     }
 };
-
-[[nodiscard]] bool is_bad_fit(const FitResult& r);
 
 // Boundary and failed fits remain in the saved fit metadata, but are excluded
 // from ordinary physical graphs and model overlays.

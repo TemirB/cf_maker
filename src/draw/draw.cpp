@@ -25,15 +25,15 @@ inline constexpr std::array<Style_t, 4> kCentralityMarkers = {20, 21, 22, 23};
 
 } // namespace
 
-void set_range_with_errors(TMultiGraph* mg, double padFrac)
+bool set_range_with_errors(TMultiGraph* mg, double pad_fraction, bool logarithmic)
 {
     if (!mg) {
-        return;
+        return false;
     }
 
     const TList* list = mg->GetListOfGraphs();
     if (!list || list->GetSize() == 0) {
-        return;
+        return false;
     }
 
     double xmin = std::numeric_limits<double>::infinity();
@@ -51,8 +51,10 @@ void set_range_with_errors(TMultiGraph* mg, double padFrac)
         for (int i = 0; i < n; ++i) {
             double x, y;
             graph->GetPoint(i, x, y);
-            const double ex = graph->GetErrorX(i);
-            const double ey = graph->GetErrorY(i);
+            const double ex =
+                std::isfinite(graph->GetErrorX(i)) ? std::abs(graph->GetErrorX(i)) : 0.;
+            const double ey =
+                std::isfinite(graph->GetErrorY(i)) ? std::abs(graph->GetErrorY(i)) : 0.;
 
             if (!std::isfinite(x) || !std::isfinite(y)) {
                 continue;
@@ -67,22 +69,33 @@ void set_range_with_errors(TMultiGraph* mg, double padFrac)
 
     if (!std::isfinite(xmin) || !std::isfinite(xmax) || !std::isfinite(ymin) ||
         !std::isfinite(ymax)) {
-        return;
+        return false;
     }
 
     const double dx = (xmax - xmin);
     const double dy = (ymax - ymin);
-    const double padx = (dx > 0 ? dx * padFrac : 1.0);
-    const double pady = (dy > 0 ? dy * padFrac : 1.0);
+    const double padx = dx > 0 ? dx * pad_fraction : std::max(std::abs(xmin) * pad_fraction, 0.01);
 
     xmin -= padx;
     xmax += padx;
-    ymin -= pady;
-    ymax += pady;
+    const bool log_y = logarithmic && ymin > 0 && std::log(ymax) - std::log(ymin) >= std::log(10.);
+    if (log_y) {
+        const double log_span = std::log(ymax) - std::log(ymin);
+        const double padding = log_span > 0 ? log_span * pad_fraction : std::log(1.1);
+        ymin = std::max(std::numeric_limits<double>::min(), std::exp(std::log(ymin) - padding));
+        ymax = std::min(std::numeric_limits<double>::max(), std::exp(std::log(ymax) + padding));
+    } else {
+        const double pady =
+            dy > 0 ? dy * pad_fraction : std::max(std::abs(ymin) * pad_fraction, 0.01);
+        ymin -= pady;
+        ymax += pady;
+    }
 
     mg->GetXaxis()->SetLimits(xmin, xmax);
+    mg->GetYaxis()->UnZoom();
     mg->SetMinimum(ymin);
     mg->SetMaximum(ymax);
+    return log_y;
 }
 
 bool draw_mg_or_report(TMultiGraph* mg, const char* option, const char* empty_message)
@@ -107,14 +120,13 @@ bool draw_mg_or_report(TMultiGraph* mg, const char* option, const char* empty_me
 void write_mg_with_legend(TFile* file, TMultiGraph* mg, const char* canvasName, const char* xTitle,
                           const char* yTitle,
                           const std::vector<std::pair<TObject*, std::string>>& legendEntries,
-                          draw::GraphKind kind)
+                          draw::GraphKind kind, double x_min, double x_max)
 {
     file->cd();
 
     TCanvas c(canvasName, canvasName, 1000, 800);
-    if (kind == draw::GraphKind::Chi2RootOverManual) {
-        c.SetLeftMargin(0.14f);
-    }
+    fix_margin(&c, 0);
+    c.SetLogy(set_range_with_errors(mg, 0.1, kind == draw::GraphKind::chi2_ndf) ? 1 : 0);
     const char* empty_message = kind == draw::GraphKind::Chi2RootOverManual
                                     ? "No comparable ROOT/manual chi-square values"
                                     : "No usable fits";
@@ -124,20 +136,23 @@ void write_mg_with_legend(TFile* file, TMultiGraph* mg, const char* canvasName, 
     }
     mg->GetXaxis()->SetTitle(xTitle);
     mg->GetYaxis()->SetTitle(yTitle);
+    if (std::isfinite(x_min) && std::isfinite(x_max) && x_min < x_max) {
+        mg->GetXaxis()->SetLimits(x_min, x_max);
+    }
+    for (auto* axis : {mg->GetXaxis(), mg->GetYaxis()}) {
+        axis->CenterTitle();
+        axis->SetLabelSize(0.045f);
+        axis->SetTitleSize(0.05f);
+    }
+    mg->GetXaxis()->SetTitleOffset(1.1f);
+    mg->GetYaxis()->SetTitleOffset(1.3f);
 
     switch (kind) {
     case draw::GraphKind::Radii:
-        mg->GetYaxis()->SetRangeUser(0., 10.);
-        break;
     case draw::GraphKind::Cross:
-        mg->GetYaxis()->SetRangeUser(-30, 30);
-        break;
     case draw::GraphKind::Lambda:
-        mg->GetYaxis()->SetRangeUser(0.7, 1.1);
-        break;
     case draw::GraphKind::chi2_ndf:
-        mg->GetYaxis()->SetRangeUser(0.1, 257500.0);
-        c.SetLogy();
+    case draw::GraphKind::FitOverCF:
         break;
     case draw::GraphKind::Chi2RootOverManual: {
         // Keep unity visible without magnifying machine-precision noise.
@@ -164,9 +179,6 @@ void write_mg_with_legend(TFile* file, TMultiGraph* mg, const char* canvasName, 
         reference.DrawClone();
         break;
     }
-    case draw::GraphKind::FitOverCF:
-        mg->GetYaxis()->SetRangeUser(0.8, 1.2);
-        break;
     case draw::GraphKind::PValue:
         mg->GetYaxis()->SetRangeUser(0, 1);
         break;
@@ -220,6 +232,7 @@ void style_1d_cf(TH1* h, const std::string& name, const char* axis, draw::Style 
         xAxis->SetTitle(Form("q_{%s} (GeV/c)", axis));
         xAxis->SetLabelSize(style.label.size);
         xAxis->SetTitleSize(style.title.size);
+        xAxis->SetTitleOffset(1.1f);
     }
     {
         yAxis->CenterTitle();
@@ -239,15 +252,15 @@ void style_fit(TH1* h, draw::Style style)
 
 void fix_margin(TCanvas* c, int pads)
 {
-    for (int i = 1; i <= pads; i++) {
-        TPad* pad = dynamic_cast<TPad*>(c->GetPad(i));
+    for (int i = pads == 0 ? 0 : 1; i <= pads; i++) {
+        TPad* pad = pads == 0 ? c : dynamic_cast<TPad*>(c->GetPad(i));
         if (!pad) {
             continue;
         }
-        pad->SetLeftMargin(0.15f);
-        pad->SetBottomMargin(0.04f);
-        pad->SetRightMargin(0.01f);
-        pad->SetTopMargin(0.05f);
+        pad->SetLeftMargin(0.17f);
+        pad->SetBottomMargin(0.17f);
+        pad->SetRightMargin(0.03f);
+        pad->SetTopMargin(0.08f);
     }
 }
 

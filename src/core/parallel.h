@@ -7,20 +7,20 @@
 #include <thread>
 #include <vector>
 
-template <typename F> void ParallelFor(std::size_t count, std::size_t nThreads, F&& f)
+template <typename F> void parallel_for(std::size_t count, std::size_t threads, F&& f)
 {
     if (count == 0) {
         return;
     }
 
-    if (nThreads == 0) {
-        nThreads = std::thread::hardware_concurrency();
+    if (threads == 0) {
+        threads = std::thread::hardware_concurrency();
     }
-    if (nThreads > count) {
-        nThreads = count;
+    if (threads > count) {
+        threads = count;
     }
 
-    if (nThreads <= 1) {
+    if (threads <= 1) {
         for (std::size_t i = 0; i < count; ++i) {
             f(i);
         }
@@ -28,7 +28,7 @@ template <typename F> void ParallelFor(std::size_t count, std::size_t nThreads, 
     }
 
     std::atomic<std::size_t> index{0};
-    std::mutex errorMutex;
+    std::mutex error_mutex;
     std::exception_ptr error;
 
     auto worker = [&]() {
@@ -41,7 +41,7 @@ template <typename F> void ParallelFor(std::size_t count, std::size_t nThreads, 
                 f(i);
             }
         } catch (...) {
-            std::lock_guard<std::mutex> lock(errorMutex);
+            std::lock_guard<std::mutex> lock(error_mutex);
             if (!error) {
                 error = std::current_exception();
             }
@@ -49,9 +49,19 @@ template <typename F> void ParallelFor(std::size_t count, std::size_t nThreads, 
     };
 
     std::vector<std::thread> workers;
-    workers.reserve(nThreads - 1);
-    for (std::size_t t = 1; t < nThreads; ++t) {
-        workers.emplace_back(worker);
+    workers.reserve(threads - 1);
+    try {
+        for (std::size_t t = 1; t < threads; ++t) {
+            workers.emplace_back(worker);
+        }
+    } catch (...) {
+        // A joinable thread's destructor terminates the process. Stop assigning
+        // work and join those already started before propagating creation failure.
+        index.store(count, std::memory_order_relaxed);
+        for (auto& worker_thread : workers) {
+            worker_thread.join();
+        }
+        throw;
     }
     worker();
     for (auto& w : workers) {

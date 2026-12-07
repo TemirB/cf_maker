@@ -24,7 +24,7 @@ namespace
 constexpr std::array<double, 3> kRadii = {4., 5., 6.};
 constexpr double kHc2 = 0.197 * 0.197;
 
-void write_input(const std::filesystem::path& path)
+void write_input(const std::filesystem::path& path, double lambda = 0.5)
 {
     TFile input(path.c_str(), "RECREATE");
     if (input.IsZombie()) {
@@ -46,7 +46,7 @@ void write_input(const std::filesystem::path& path)
                     const double exponent = std::pow(kRadii[0] * q_out, 2) +
                                             std::pow(kRadii[1] * q_side, 2) +
                                             std::pow(kRadii[2] * q_long, 2);
-                    const double cf = 1 + (0.5 + 0.1 * centr) * std::exp(-exponent / kHc2);
+                    const double cf = 1 + (lambda + 0.1 * centr) * std::exp(-exponent / kHc2);
                     denominator.SetBinContent(x, y, z, 10000);
                     denominator.SetBinError(x, y, z, 0);
                     numerator.SetBinContent(x, y, z, 10000 * cf);
@@ -62,7 +62,7 @@ void write_input(const std::filesystem::path& path)
 void check_run(const std::filesystem::path& directory, const std::string& name,
                const std::string& configured_minimizer, const std::string& root_minimizer,
                const std::string& fit_options, int threads, bool expect_serial,
-               int expected_status = 0)
+               int expected_status = 0, double lambda = 0.5)
 {
     Config cfg;
     cfg.input.file = (directory / "input.root").string();
@@ -91,7 +91,7 @@ void check_run(const std::filesystem::path& directory, const std::string& name,
     for (int centr = 0; centr < 4; ++centr) {
         const auto& result = cfg.fit_results[0][centr][0];
         if (result.status != expected_status || result.ok != (expected_status == 0) ||
-            std::abs(result.lambda - (0.5 + 0.1 * centr)) > 0.002) {
+            std::abs(result.lambda - (lambda + 0.1 * centr)) > 0.002) {
             throw std::runtime_error(name + ": incorrect fit for centrality " +
                                      std::to_string(centr));
         }
@@ -147,6 +147,12 @@ int main()
     check_run(directory, "automatic", "Minuit", "Minuit", "RQS0", 0, true);
     check_run(directory, "root_default", "Minuit2", "Minuit", "RQS0", 4, true);
     check_run(directory, "minuit2", "Minuit2", "Minuit2", "RQS0", 4, false);
+    // A serial worker uses the calling thread across analyses. Its input must
+    // close after each invocation and must never leak into the next dataset.
+    const auto second = directory / "second";
+    std::filesystem::create_directories(second);
+    write_input(second / "input.root", 0.6);
+    check_run(second, "new_input", "Minuit", "Minuit", "RQS0", 4, true, 0, 0.6);
     std::filesystem::remove_all(directory);
     std::cout << "Minuit concurrency tests passed\n";
 }

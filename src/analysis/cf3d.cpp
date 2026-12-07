@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cctype>
 #include <memory>
+#include <map>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -86,22 +88,30 @@ void build_and_fit_3d_correlation_functions(Config& cfg, TFile* outFile)
     logging::info("cf3d: " + std::to_string(tasks.size()) + " fit tasks, threads = " +
                   (fit_threads == 0 ? "auto" : std::to_string(fit_threads)));
 
-    ParallelFor(tasks.size(), fit_threads, [&](std::size_t idx) {
+    // Own worker files for this invocation only, including the calling thread.
+    // A thread_local cache can otherwise reuse another analysis's input file.
+    std::mutex input_files_mutex;
+    std::map<std::thread::id, std::unique_ptr<TFile>> input_files;
+    parallel_for(tasks.size(), fit_threads, [&](std::size_t idx) {
         const Cf3dTask& task = tasks[idx];
         Cf3dResult& result = results[idx];
 
-        thread_local std::unique_ptr<TFile> tFile;
-        if (!tFile) {
-            tFile = std::make_unique<TFile>(inputPath.c_str(), "READ");
-            if (!tFile || tFile->IsZombie()) {
-                tFile.reset();
-                throw std::runtime_error("cannot open input file: " + inputPath);
+        TFile* input_file = nullptr;
+        {
+            const std::lock_guard<std::mutex> lock(input_files_mutex);
+            auto& file = input_files[std::this_thread::get_id()];
+            if (!file) {
+                file = std::make_unique<TFile>(inputPath.c_str(), "READ");
+                if (file->IsZombie()) {
+                    throw std::runtime_error("cannot open input file: " + inputPath);
+                }
+                logging::debug("cf3d worker: opened input file");
             }
-            logging::debug("cf3d worker: opened input file (thread-local)");
+            input_file = file.get();
         }
         logging::debug("cf3d: fitting ch=" + std::to_string(task.ch) +
                        " centr=" + std::to_string(task.centr) + " b=" + std::to_string(task.b));
-        auto [den_raw, num_raw] = get_hists(tFile.get(), task.ch, task.centr, task.b);
+        auto [den_raw, num_raw] = get_hists(input_file, task.ch, task.centr, task.b);
         std::unique_ptr<TH3D> den(den_raw), num(num_raw);
         if (!den || !num) {
             return;
@@ -110,7 +120,7 @@ void build_and_fit_3d_correlation_functions(Config& cfg, TFile* outFile)
         num->SetDirectory(nullptr);
 
         auto cf_hist = std::unique_ptr<TH3D>(static_cast<TH3D*>(num->Clone("cf_hist")));
-        fill_correlation(*cf_hist, *num, *den, correlation_statistics(*tFile));
+        fill_correlation(*cf_hist, *num, *den, correlation_statistics(*input_file));
 
         result.fit = fit_cf_3d_with_retry(cf_hist.get(), cfg, task.ch, task.centr, task.b);
         result.cf = std::move(cf_hist);

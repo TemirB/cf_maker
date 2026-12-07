@@ -19,16 +19,7 @@ CLANG_TIDY ?= clang-tidy
 CLANG_TIDY_ARGS ?=
 LATEXMK ?= latexmk
 GO ?= go
-HOST_OS := $(shell uname -s)
-HOST_ARCH := $(shell uname -m)
-ifeq ($(HOST_OS),Linux)
-  ifeq ($(HOST_ARCH),x86_64)
-    DEFAULT_PRESENTATION_BUILDER := tools/bin/presentation-builder-linux-amd64
-  else ifneq ($(filter aarch64 arm64,$(HOST_ARCH)),)
-    DEFAULT_PRESENTATION_BUILDER := tools/bin/presentation-builder-linux-arm64
-  endif
-endif
-PRESENTATION_BUILDER ?= $(if $(DEFAULT_PRESENTATION_BUILDER),$(DEFAULT_PRESENTATION_BUILDER),$(BUILD_DIR)/presentation-builder)
+PRESENTATION_BUILDER ?= $(BUILD_DIR)/presentation-builder
 RESULTS ?=
 PRESENTATION_PLOTS ?= 12
 PRESENTATION_MODE ?= compact
@@ -51,11 +42,11 @@ help:
 	  'make test                Собрать и выполнить CTest' \
 	  'make run                 Собрать и запустить CONFIG=config/kt.json' \
 	  'make check               Собрать, проверить тесты, запустить CONFIG' \
-	  'make configure           Восстановить файлы CMake, включая VerifyGlobs.cmake' \
+	  'make configure           Обновить конфигурацию сборки CMake' \
 	  'make rebuild             Заново собрать с --clean-first' \
 	  'make clean               Удалить результаты компиляции через CMake' \
 	  'make doctor              Показать компилятор, CMake и активный ROOT' \
-	  'make format              Отформатировать src/tests/tools' \
+	  'make format              Отформатировать src/tests/tools/proof' \
 	  'make format-check        Проверить формат без изменений' \
 	  'make lint                Запустить clang-tidy по compile_commands.json' \
 	  'make sanitize            ASan/UBSan-сборка приложения и тестов в build-sanitize' \
@@ -68,7 +59,7 @@ help:
 	  'make run-presentation    Собрать программу, выполнить CONFIG и получить PDF' \
 	  'make docs-clean          Очистить артефакты сборки LaTeX' \
 	  '' \
-	  'Настройки: JOBS=4 CXX=clang++ CONFIG=config/rapidity.json BUILD_DIR=build-linux' \
+	  'Настройки: JOBS=4 CXX=clang++ CONFIG=config/y.json BUILD_DIR=build-linux' \
 	  'ROOT_DIR=/path/to/root/cmake CMAKE_ARGS="..." CTEST_ARGS="-R ratios"' \
 	  'make run-presentation CONFIG=config/y.json' \
 	  'make presentation RESULTS=/path/to/results' \
@@ -76,7 +67,7 @@ help:
 	  'PRESENTATION_MODE=compact Компактный отчёт; full — исходные слайды' \
 	  'Перед сборкой активируйте установленный ROOT: source /path/to/root/bin/thisroot.sh'
 
-# Always configure first: a stale build tree may have lost VerifyGlobs.cmake.
+# Reconfigure first so changed options and source lists are picked up.
 configure:
 	$(CMAKE) -S . -B "$(BUILD_DIR)" -DCMAKE_BUILD_TYPE="$(BUILD_TYPE)" \
 	  -DCMAKE_CXX_COMPILER="$(CXX)" -DCF_MAKER_SANITIZE=OFF $(ROOT_ARGS) $(CMAKE_ARGS)
@@ -106,24 +97,22 @@ doctor:
 	root-config --prefix
 
 format:
-	find src tests tools -type f \( -name '*.cpp' -o -name '*.h' -o -name '*.C' \) \
+	find src tests tools proof -type f \( -name '*.cpp' -o -name '*.h' -o -name '*.C' \) \
 	  -exec "$(CLANG_FORMAT)" -i {} +
 
 format-check:
-	find src tests tools -type f \( -name '*.cpp' -o -name '*.h' -o -name '*.C' \) \
+	find src tests tools proof -type f \( -name '*.cpp' -o -name '*.h' -o -name '*.C' \) \
 	  -exec "$(CLANG_FORMAT)" --dry-run --Werror {} +
 
 lint: configure
 	find src -type f -name '*.cpp' \
 	  -exec "$(CLANG_TIDY)" -p "$(BUILD_DIR)" $(CLANG_TIDY_ARGS) {} +
 
-# Use a separate, ignored directory; build-asan is tracked in the existing repo.
-# Global flags instrument tests and the generator as well as the main program.
+# Instrument the shared implementation, application, tests and tools.
 sanitize-configure:
 	$(CMAKE) -S . -B "$(SANITIZE_BUILD_DIR)" -DCMAKE_BUILD_TYPE=Debug \
 	  -DCMAKE_CXX_COMPILER="$(CXX)" -DCF_MAKER_SANITIZE=ON \
-	  '-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined -fno-omit-frame-pointer' \
-	  '-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined' $(ROOT_ARGS) $(CMAKE_ARGS)
+	  $(ROOT_ARGS) $(CMAKE_ARGS)
 
 sanitize: sanitize-configure
 	$(CMAKE) --build "$(SANITIZE_BUILD_DIR)" --parallel "$(JOBS)"

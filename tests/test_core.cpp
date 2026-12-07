@@ -27,7 +27,7 @@ namespace
         }                                                                                          \
     } while (0)
 
-void TestBinning()
+void test_binning()
 {
     CHECK(charge::kCount == 2);
     CHECK(centrality::kCount == 4);
@@ -46,7 +46,7 @@ void TestBinning()
     CHECK(rapidity::kValues.size() == static_cast<std::size_t>(rapidity::kCount + 1));
 }
 
-void Testbin_center()
+void test_bin_center()
 {
     Bin bin;
     bin.count = 2;
@@ -56,12 +56,11 @@ void Testbin_center()
     CHECK_NEAR(bin_center(bin, 1), 3.0, 1e-12);
 }
 
-void TestFitResult()
+void test_fit_result()
 {
     FitResult r;
     CHECK(r.is_finite());
-    CHECK(!r.is_valid());
-    CHECK(is_bad_fit(r));
+    CHECK(!is_usable_fit(r));
 
     r.ndf = 0;
     CHECK_NEAR(r.chi2_ndf(), 0.0, 1e-12);
@@ -73,8 +72,7 @@ void TestFitResult()
     r.ok = true;
     r.lambda = 0.5;
     r.r = {4.0, 4.0, 4.0, 0.0, 0.0, 0.0};
-    CHECK(r.is_valid());
-    CHECK(!is_bad_fit(r));
+    CHECK(is_usable_fit(r));
     CHECK(!r.chi2_root_over_manual());
     r.chi2_comparison = Chi2Comparison{8.0, 4, 4.0, 4};
     CHECK(r.chi2_root_over_manual());
@@ -89,21 +87,13 @@ void TestFitResult()
     r.chi2_comparison = Chi2Comparison{0.0, 4, 0.0, 4};
     CHECK(!r.chi2_root_over_manual());
 
-    r.r[0] = 10.0;
-    CHECK(!r.is_valid());
-    r.r[0] = 4.0;
-
-    r.lambda = 1.5;
-    CHECK(!r.is_valid());
-    r.lambda = 0.5;
-
     r.r[0] = std::numeric_limits<double>::infinity();
     CHECK(!r.is_finite());
-    CHECK(!r.is_valid());
+    CHECK(!is_usable_fit(r));
     r.r[0] = 4.0;
 
     r.ok = false;
-    CHECK(is_bad_fit(r));
+    CHECK(!is_usable_fit(r));
 }
 
 void check_non_finite_field(FitResult& result, double& field)
@@ -114,12 +104,9 @@ void check_non_finite_field(FitResult& result, double& field)
           -std::numeric_limits<double>::infinity()}) {
         field = bad_value;
         CHECK(!result.is_finite());
-        CHECK(!result.is_valid());
-        CHECK(is_bad_fit(result));
     }
     field = original;
     CHECK(result.is_finite());
-    CHECK(result.is_valid());
 }
 
 void test_fit_result_finiteness()
@@ -135,7 +122,6 @@ void test_fit_result_finiteness()
     result.p_value = 0.28;
     result.corr.fill(0.1);
     CHECK(result.is_finite());
-    CHECK(result.is_valid());
 
     for (double& value : result.r) {
         check_non_finite_field(result, value);
@@ -264,9 +250,9 @@ void test_fit_candidate_finiteness()
 
 int main()
 {
-    TestBinning();
-    Testbin_center();
-    TestFitResult();
+    test_binning();
+    test_bin_center();
+    test_fit_result();
     test_fit_result_finiteness();
     test_fit_candidate_ranking();
     test_fit_candidate_finiteness();

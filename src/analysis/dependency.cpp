@@ -23,6 +23,10 @@
 
 namespace
 {
+constexpr std::array<const char*, 6> kRadiusTitles = {"R_{out} (fm)",        "R_{side} (fm)",
+                                                      "R_{long} (fm)",       "R_{os}^{2} (fm^{2})",
+                                                      "R_{ol}^{2} (fm^{2})", "R_{sl}^{2} (fm^{2})"};
+
 void draw_summary_legend(const std::vector<std::pair<TObject*, std::string>>& entries)
 {
     TLegend legend(0.68, 0.68, 0.89, 0.89);
@@ -34,14 +38,27 @@ void draw_summary_legend(const std::vector<std::pair<TObject*, std::string>>& en
     }
     legend.DrawClone();
 }
+
+void draw_summary_graph(TMultiGraph* graph, const Bin& bin,
+                        const std::vector<std::pair<TObject*, std::string>>& entries,
+                        bool logarithmic = false)
+{
+    gPad->SetLogy(set_range_with_errors(graph, 0.1, logarithmic) ? 1 : 0);
+    if (draw_mg_or_report(graph) && bin.values.size() > 1) {
+        graph->GetXaxis()->SetLimits(bin.values.front(), bin.values.back());
+    }
+    draw_summary_legend(entries);
+}
 } // namespace
 
 void make_dependency(Config& cfg, TFile* cf3dFile, TFile* outFile)
 {
-    const char* mode = cfg.input.type.c_str();
+    const char* mode = cfg.input.type == "kt" ? "k_{T} (GeV/c)" : "y";
 
     const FitGrid& fit_results = cfg.fit_results;
     const Bin& bin = cfg.binning;
+    const double x_min = bin.values.empty() ? 0. : bin.values.front();
+    const double x_max = bin.values.empty() ? 1. : bin.values.back();
 
     std::string dir = cfg.output.dir + "/dependency";
     ensure_dir(dir);
@@ -118,67 +135,61 @@ void make_dependency(Config& cfg, TFile* cf3dFile, TFile* outFile)
 
         for (int lcms = 0; lcms < lcms::kCount; lcms++) {
             mg_radii[lcms]->SetName(Form("mg_R_%s_%s", lcms::kNames[lcms], charge::kNames[ch]));
-            set_range_with_errors(mg_radii[lcms].get(), 0.1);
             draw::GraphKind kind = draw::GraphKind::Radii;
             if (lcms >= 3) {
                 kind = draw::GraphKind::Cross;
             }
             write_mg_with_legend(outFile, mg_radii[lcms].get(), mg_radii[lcms]->GetName(), mode,
-                                 Form("R_{%s} (fm)", lcms::kNames[lcms]), legend_entries, kind);
+                                 kRadiusTitles[lcms], legend_entries, kind, x_min, x_max);
         }
 
-        set_range_with_errors(mg_lambda.get(), 0.1);
         mg_lambda->SetName(Form("mg_L_%s", charge::kNames[ch]));
-        write_mg_with_legend(outFile, mg_lambda.get(), mg_lambda->GetName(), mode, "lambda",
-                             legend_entries, draw::GraphKind::Lambda);
+        write_mg_with_legend(outFile, mg_lambda.get(), mg_lambda->GetName(), mode, "#lambda",
+                             legend_entries, draw::GraphKind::Lambda, x_min, x_max);
 
-        set_range_with_errors(mg_chi2_ndf.get(), 0.1);
         mg_chi2_ndf->SetName(Form("mg_chi2_ndf_%s", charge::kNames[ch]));
         write_mg_with_legend(outFile, mg_chi2_ndf.get(), mg_chi2_ndf->GetName(), mode,
-                             "#chi^{2}/ndf", legend_entries, draw::GraphKind::chi2_ndf);
+                             "#chi^{2}/ndf", legend_entries, draw::GraphKind::chi2_ndf, x_min,
+                             x_max);
 
-        set_range_with_errors(mg_chi2_comparison.get(), 0.1);
         mg_chi2_comparison->SetName(Form("mg_chi2_root_over_manual_%s", charge::kNames[ch]));
         write_mg_with_legend(outFile, mg_chi2_comparison.get(), mg_chi2_comparison->GetName(), mode,
                              "#chi^{2}_{ROOT}/#chi^{2}_{manual}", comparison_legend,
-                             draw::GraphKind::Chi2RootOverManual);
+                             draw::GraphKind::Chi2RootOverManual, x_min, x_max);
         if (cfg.general.images.need) {
             auto* comparison_canvas =
                 dynamic_cast<TCanvas*>(outFile->Get(mg_chi2_comparison->GetName()));
             if (comparison_canvas) {
-                const std::string image =
-                    dir + "/c_chi2_root_over_manual_" + charge::kNames[ch] + "." + ext;
+                std::string image = dir + "/c_chi2_root_over_manual_";
+                image += charge::kNames[ch];
+                image += '.';
+                image += ext;
                 save_canvas_quiet(comparison_canvas, image.c_str());
             }
         }
 
-        set_range_with_errors(mg_fit_over_cf.get(), 0.1);
         mg_fit_over_cf->SetName(Form("mg_FitOverCF_%s", charge::kNames[ch]));
         write_mg_with_legend(outFile, mg_fit_over_cf.get(), mg_fit_over_cf->GetName(), mode,
-                             "<C_{2}^{fit}/C_{2}>", legend_entries, draw::GraphKind::FitOverCF);
+                             "<C_{2}^{fit}/C_{2}>", legend_entries, draw::GraphKind::FitOverCF,
+                             x_min, x_max);
 
         mg_pvalue->SetName(Form("mg_Pvalue_%s", charge::kNames[ch]));
         write_mg_with_legend(outFile, mg_pvalue.get(), mg_pvalue->GetName(), mode, "p_{value}",
-                             legend_entries, draw::GraphKind::PValue);
+                             legend_entries, draw::GraphKind::PValue, x_min, x_max);
 
         {
             std::string name = Form("c_all_graphs_%s", charge::kNames[ch]);
             std::string title = Form("Graphs for radii and #lambda(%s)", charge::kNames[ch]);
             auto c = std::make_unique<TCanvas>(name.c_str(), title.c_str(), 3200, 1600);
             c->Divide(2, 2);
+            fix_margin(c.get(), 4);
             for (int lcms = 0; lcms < 3; lcms++) {
                 c->cd(lcms + 1);
-                draw_mg_or_report(mg_radii[lcms].get());
-                draw_summary_legend(legend_entries);
+                draw_summary_graph(mg_radii[lcms].get(), bin, legend_entries);
             }
 
             c->cd(4);
-            if (auto* axis = mg_lambda->GetYaxis()) {
-                axis->UnZoom();
-            }
-            set_range_with_errors(mg_lambda.get());
-            draw_mg_or_report(mg_lambda.get());
-            draw_summary_legend(legend_entries);
+            draw_summary_graph(mg_lambda.get(), bin, legend_entries);
             std::string save_name = dir;
             save_name += "/";
             save_name += name;
@@ -194,25 +205,13 @@ void make_dependency(Config& cfg, TFile* cf3dFile, TFile* outFile)
             std::string title = Form("Fit quality(%s)", charge::kNames[ch]);
             auto c = std::make_unique<TCanvas>(name.c_str(), title.c_str(), 2400, 1000);
             c->Divide(2, 1);
+            fix_margin(c.get(), 2);
 
             c->cd(1);
-            gPad->SetLogy();
-            if (auto* axis = mg_chi2_ndf->GetYaxis()) {
-                axis->UnZoom();
-            }
-            set_range_with_errors(mg_chi2_ndf.get());
-            if (draw_mg_or_report(mg_chi2_ndf.get())) {
-                mg_chi2_ndf->GetXaxis()->SetTitle(mode);
-                mg_chi2_ndf->GetYaxis()->SetTitle("#chi^{2}/ndf");
-            }
-            draw_summary_legend(legend_entries);
+            draw_summary_graph(mg_chi2_ndf.get(), bin, legend_entries, true);
 
             c->cd(2);
-            if (draw_mg_or_report(mg_fit_over_cf.get())) {
-                mg_fit_over_cf->GetXaxis()->SetTitle(mode);
-                mg_fit_over_cf->GetYaxis()->SetTitle("<C_{2}^{fit}/C_{2}>");
-            }
-            draw_summary_legend(legend_entries);
+            draw_summary_graph(mg_fit_over_cf.get(), bin, legend_entries);
 
             std::string save_name = dir;
             save_name += "/";
@@ -236,17 +235,17 @@ void make_dependency(Config& cfg, TFile* cf3dFile, TFile* outFile)
                 TCanvas canvas(name.c_str(), "Free cross parameters",
                                1000 * static_cast<int>(free_cross.size()), 800);
                 canvas.Divide(static_cast<int>(free_cross.size()), 1);
+                fix_margin(&canvas, static_cast<int>(free_cross.size()));
                 for (std::size_t index = 0; index < free_cross.size(); ++index) {
                     canvas.cd(static_cast<int>(index) + 1);
                     auto* graph = mg_radii[free_cross[index]].get();
-                    if (auto* axis = graph->GetYaxis()) {
-                        axis->UnZoom();
-                    }
-                    set_range_with_errors(graph);
-                    draw_mg_or_report(graph);
-                    draw_summary_legend(legend_entries);
+                    draw_summary_graph(graph, bin, legend_entries);
                 }
-                save_canvas_quiet(&canvas, (dir + "/" + name + "." + ext).c_str());
+                std::string image = dir + '/';
+                image += name;
+                image += '.';
+                image += ext;
+                save_canvas_quiet(&canvas, image.c_str());
             }
         }
 
@@ -255,10 +254,11 @@ void make_dependency(Config& cfg, TFile* cf3dFile, TFile* outFile)
             std::string title = Form("Graphs for cross radii(%s)", charge::kNames[ch]);
             auto c = std::make_unique<TCanvas>(name.c_str(), title.c_str(), 3200, 1600);
             c->Divide(2, 2);
+            fix_margin(c.get(), 4);
             int idx = 1;
             for (int lcms = 0; lcms < 3; lcms++) {
                 c->cd(idx);
-                draw_mg_or_report(mg_radii[lcms + 3].get());
+                draw_summary_graph(mg_radii[lcms + 3].get(), bin, legend_entries);
                 idx++;
             }
 
